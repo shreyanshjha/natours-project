@@ -32,6 +32,7 @@ jobs:
           fetch-depth: 0
       - uses: gitleaks/gitleaks-action@v2
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: 'false'
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
 
@@ -79,8 +80,8 @@ jobs:
           while IFS= read -r -d '' file; do
             found=1
             case "$file" in
-              */package.json) uvx guarddog npm verify "$file" || failed=1 ;;
-              */requirements.txt) uvx guarddog pypi verify "$file" || failed=1 ;;
+              */package.json) uvx --python 3.12 guarddog npm verify "$file" || failed=1 ;;
+              */requirements.txt) uvx --python 3.12 guarddog pypi verify "$file" || failed=1 ;;
             esac
           done < <(find . -type d \( -name node_modules -o -name .git -o -name .venv -o -name vendor \) -prune -o -type f \( -name package.json -o -name requirements.txt \) -print0)
           if [ "$found" -eq 0 ]; then echo "No supported npm/PyPI manifests"; fi
