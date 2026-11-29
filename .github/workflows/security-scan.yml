@@ -1,0 +1,128 @@
+name: Seven-Scanner Security Audit
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 0'
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: Semgrep - source analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: semgrep/semgrep:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan source without executing it
+        run: semgrep scan --config auto --error .
+
+  gitleaks:
+    name: Gitleaks - Git history secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
+
+  trivy:
+    name: Trivy - vulnerabilities and configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          format: table
+          severity: CRITICAL,HIGH,MEDIUM
+          exit-code: '1'
+
+  osv:
+    name: OSV - dependency advisories
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.7.1
+    permissions:
+      contents: read
+      actions: read
+    with:
+      upload-sarif: false
+      scan-args: |-
+        --recursive
+        ./
+
+  guarddog:
+    name: GuardDog - malicious dependency indicators
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Scan npm and Python manifests
+        shell: bash
+        run: |
+          set -uo pipefail
+          found=0
+          failed=0
+          while IFS= read -r -d '' file; do
+            found=1
+            case "$file" in
+              */package.json) uvx guarddog npm verify "$file" || failed=1 ;;
+              */requirements.txt) uvx guarddog pypi verify "$file" || failed=1 ;;
+            esac
+          done < <(find . -type d \( -name node_modules -o -name .git -o -name .venv -o -name vendor \) -prune -o -type f \( -name package.json -o -name requirements.txt \) -print0)
+          if [ "$found" -eq 0 ]; then echo "No supported npm/PyPI manifests"; fi
+          exit "$failed"
+
+  clamav:
+    name: ClamAV - known malware signatures
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install and update signatures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav clamav-freshclam
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam
+      - name: Scan checked-out files
+        run: clamscan --recursive --infected --exclude-dir='(^|/)(\.git|node_modules|\.venv)(/|$)' .
+
+  npm_audit:
+    name: npm audit - all npm lockfiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit each npm project (no npm install or scripts)
+        shell: bash
+        run: |
+          set -uo pipefail
+          found=0
+          failed=0
+          while IFS= read -r -d '' lock; do
+            folder="${lock%/*}"
+            if [ -f "$folder/package.json" ]; then
+              found=1
+              echo "::group::Audit $folder"
+              (cd "$folder" && npm audit --audit-level=high --ignore-scripts) || failed=1
+              echo "::endgroup::"
+            fi
+          done < <(find . -type d \( -name node_modules -o -name .git -o -name .venv \) -prune -o -type f -name package-lock.json -print0)
+          if [ "$found" -eq 0 ]; then echo "No npm lockfiles"; fi
+          exit "$failed"
