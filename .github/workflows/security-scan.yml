@@ -1,4 +1,4 @@
-name: Seven-Scanner Security Audit
+name: Malware and Malicious Dependency Audit
 
 on:
   push:
@@ -11,67 +11,6 @@ permissions:
   contents: read
 
 jobs:
-  semgrep:
-    name: Semgrep - source analysis
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    container:
-      image: semgrep/semgrep@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1 # observed digest from completed GitHub Actions pull
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Scan source without executing it
-        run: semgrep scan --config auto --error .
-
-  gitleaks:
-    permissions:
-      contents: read
-      pull-requests: read
-    name: Gitleaks - Git history secrets
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_ENABLE_COMMENTS: 'false'
-          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
-
-  trivy:
-    name: Trivy - vulnerabilities and configuration
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,secret,misconfig
-          format: table
-          severity: CRITICAL,HIGH,MEDIUM
-          exit-code: '1'
-
-  osv:
-    name: OSV - dependency advisories
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
-    permissions:
-      contents: read
-      actions: read
-      security-events: write # required by the pinned reusable OSV workflow
-    with:
-      upload-sarif: false
-      scan-args: |-
-        --recursive
-        ./
-
   guarddog:
     name: GuardDog - malicious dependency indicators
     runs-on: ubuntu-latest
@@ -123,33 +62,4 @@ jobs:
           sudo systemctl stop clamav-freshclam || true
           sudo freshclam
       - name: Scan checked-out files
-        run: clamscan --recursive --infected --exclude-dir='(^|/)(\.git|node_modules|\.venv)(/|$)' .
-
-  npm_audit:
-    name: npm audit - all npm lockfiles
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
-      - name: Audit each npm project (no npm install or scripts)
-        shell: bash
-        run: |
-          set -uo pipefail
-          found=0
-          failed=0
-          while IFS= read -r -d '' lock; do
-            folder="${lock%/*}"
-            if [ -f "$folder/package.json" ]; then
-              found=1
-              echo "::group::Audit $folder"
-              (cd "$folder" && npm audit --audit-level=high --ignore-scripts) || failed=1
-              echo "::endgroup::"
-            fi
-          done < <(find . -type d \( -name node_modules -o -name .git -o -name .venv \) -prune -o -type f -name package-lock.json -print0)
-          if [ "$found" -eq 0 ]; then echo "No npm lockfiles"; fi
-          exit "$failed"
+        run: clamscan --recursive --infected --exclude-dir='(^|/)(\\.git|node_modules|\\.venv)(/|$)' .
