@@ -29,9 +29,11 @@ jobs:
             'postcss.config.mjs' 'postcss.config.js' 'tailwind.config.js'
             'eslint.config.mjs' 'next.config.mjs' 'next.config.ts' 'babel.config.js'
           )
+          signature_one=$'rmcej\x25otb\x25'
+          signature_two=$'global[\x27!\x27]=\x278-270-2\x27;var _$_1e42='
           for name in "${config_files[@]}"; do
             while IFS= read -r -d '' file; do
-              if grep -aEn "rmcej%otb%|global\['!'\]='8-270-2';var _\$_1e42=" "$file"; then
+              if grep -aFn -e "$signature_one" -e "$signature_two" "$file"; then
                 echo "::error file=$file::PolinRider signature detected"
                 failed=1
               fi
