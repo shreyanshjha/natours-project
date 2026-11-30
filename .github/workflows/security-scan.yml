@@ -11,6 +11,42 @@ permissions:
   contents: read
 
 jobs:
+  polinrider:
+    name: PolinRider - repository malware indicators
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Search documented PolinRider indicators without executing files
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          config_files=(
+            'postcss.config.mjs' 'postcss.config.js' 'tailwind.config.js'
+            'eslint.config.mjs' 'next.config.mjs' 'next.config.ts' 'babel.config.js'
+          )
+          for name in "${config_files[@]}"; do
+            while IFS= read -r -d '' file; do
+              if grep -aEn "rmcej%otb%|global\['!'\]='8-270-2';var _\$_1e42=" "$file"; then
+                echo "::error file=$file::PolinRider signature detected"
+                failed=1
+              fi
+            done < <(find . -type d \( -name .git -o -name node_modules -o -name .venv \) -prune -o -type f -name "$name" -print0)
+          done
+          while IFS= read -r -d '' file; do
+            echo "::error file=$file::PolinRider propagation/orchestrator file detected"
+            failed=1
+          done < <(find . -type d \( -name .git -o -name node_modules -o -name .venv \) -prune -o -type f \( -name temp_auto_push.bat -o -name config.bat \) -print0)
+          if find . -type d \( -name .git -o -name node_modules -o -name .venv \) -prune -o -type f -name .gitignore -exec grep -lFx 'config.bat' {} + | grep -q .; then
+            echo '::error::.gitignore hides config.bat, a PolinRider indicator'
+            failed=1
+          fi
+          exit "$failed"
+
   guarddog:
     name: GuardDog - malicious dependency indicators
     runs-on: ubuntu-latest
