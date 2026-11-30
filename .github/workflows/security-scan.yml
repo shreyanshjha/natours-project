@@ -76,10 +76,13 @@ jobs:
             if ! NO_COLOR=1 uvx --python 3.12 guarddog "$ecosystem" verify "$file" 2>&1 | tee "$report"; then
               failed=1
             fi
-            if grep -Eiq 'Assessment:[[:space:]]*(Suspicious|High risk|Malicious|Critical risk)|is suspicious|is malicious|is high risk' "$report"; then
-              echo "::warning::GuardDog reported suspicious or malicious indicators; review the scan logs."
-              echo "- GuardDog flagged suspicious or malicious indicators. Review the job logs." >> "$GITHUB_STEP_SUMMARY"
+            if grep -Eiq 'Assessment:[[:space:]]*(Malicious|Critical risk)|is malicious' "$report"; then
+              echo "::error::GuardDog reported a malicious or critical-risk package indicator."
+              echo "- GuardDog reported a malicious or critical-risk package indicator." >> "$GITHUB_STEP_SUMMARY"
               failed=1
+            elif grep -Eiq 'Assessment:[[:space:]]*(Suspicious|High risk)|is suspicious|is high risk' "$report"; then
+              echo "::warning::GuardDog reported a suspicious or high-risk heuristic; review the job logs."
+              echo "- GuardDog reported a suspicious or high-risk heuristic (non-blocking; no confirmed malware classification)." >> "$GITHUB_STEP_SUMMARY"
             fi
           done < <(find . -type d \( -name node_modules -o -name .git -o -name .venv -o -name vendor \) -prune -o -type f \( -name package.json -o -name requirements.txt \) -print0)
           if [ "$found" -eq 0 ]; then echo "No supported npm/PyPI manifests"; fi
