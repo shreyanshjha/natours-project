@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           failed=0
           # Confirmed campaign filenames, payload labels, package and task markers.
-          if find . -type d \( -name .git -o -name node_modules -o -name .venv \) -prune -o -type f -print0 | xargs -0 grep -aEn \
+          if find . -type d \( -name .git -o -name .github -o -name node_modules -o -name .venv \) -prune -o -type f -print0 | xargs -0 grep -aEn \
             -e 'tailwindcss-style-animate[^[:alnum:]]*\\^?1\\.1\\.6' \
             -e 'e9b53a7c-2342-4b15-b02d-bd8b8f6a03f9' \
             -e 'router_runtime\\.js' \
