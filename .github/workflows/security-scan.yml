@@ -24,13 +24,27 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
+          matches=$(mktemp)
+          trap 'rm -f "$matches"' EXIT
           # Static search only: do not execute any checked-out source file.
-          if find . -type d \( -name .git -o -name .github -o -name node_modules -o -name .venv \) -prune -o -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.ts' -o -name '*.py' -o -name '*.sh' \) -print0 | xargs -0 -r grep -aEn \
-            -e 'var _\$_[0-9a-fA-F]{4}=' \
-            -e "global\['!'\]" \
-            -e 'eval\([[:space:]]*(Buffer\.from|atob|decodeURIComponent)' \
-            -e 'new Function\([[:space:]]*(Buffer\.from|atob)' \
-            -e 'base64[[:space:]]+(-d|--decode)[[:space:]]*\|[[:space:]]*(sh|bash|zsh|python|node)'; then
+          while IFS= read -r -d '' file; do
+            if grep -aEn \
+              -e 'var _\$_[0-9a-fA-F]{4}=' \
+              -e "global\['!'\]" \
+              -e 'eval\([[:space:]]*(Buffer\.from|atob|decodeURIComponent)' \
+              -e 'new Function\([[:space:]]*(Buffer\.from|atob)' \
+              -e 'base64[[:space:]]+(-d|--decode)[[:space:]]*\|[[:space:]]*(sh|bash|zsh|python|node)' "$file" >> "$matches"; then
+              :
+            else
+              status=$?
+              if [ "$status" -gt 1 ]; then
+                echo "::error file=$file::Unable to inspect a candidate source file."
+                failed=1
+              fi
+            fi
+          done < <(find . -type d \( -name .git -o -name .github -o -name node_modules -o -name .venv \) -prune -o -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.ts' -o -name '*.py' -o -name '*.sh' \) -print0)
+          if [ -s "$matches" ]; then
+            cat "$matches"
             echo '::error::High-confidence obfuscated payload pattern detected.'
             failed=1
           fi
