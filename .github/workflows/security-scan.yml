@@ -11,6 +11,41 @@ permissions:
   contents: read
 
 jobs:
+  heuristics_and_binaries:
+    name: Obfuscated payloads and disguised binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Inspect source statically for high-confidence payload and binary indicators
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          # Static search only: do not execute any checked-out source file.
+          if find . -type d \( -name .git -o -name .github -o -name node_modules -o -name .venv \) -prune -o -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.ts' -o -name '*.py' -o -name '*.sh' \) -print0 | xargs -0 -r grep -aEn \
+            -e 'var _\$_[0-9a-fA-F]{4}=' \
+            -e "global\['!'\]" \
+            -e 'eval\([[:space:]]*(Buffer\.from|atob|decodeURIComponent)' \
+            -e 'new Function\([[:space:]]*(Buffer\.from|atob)' \
+            -e 'base64[[:space:]]+(-d|--decode)[[:space:]]*\|[[:space:]]*(sh|bash|zsh|python|node)'; then
+            echo '::error::High-confidence obfuscated payload pattern detected.'
+            failed=1
+          fi
+          # Identify compiled executables even where the filename pretends to be a font, image, or data file.
+          while IFS= read -r -d '' file; do
+            mime=$(file -b --mime-type "$file")
+            case "$mime" in
+              application/x-executable|application/x-dosexec|application/x-mach-binary|application/x-sharedlib)
+                echo "::error file=$file::Compiled executable binary ($mime) found in repository."
+                failed=1
+                ;;
+            esac
+          done < <(find . -type d \( -name .git -o -name .github -o -name node_modules -o -name .venv \) -prune -o -type f -print0)
+          exit "$failed"
+
   campaign_iocs:
     name: Supply-chain campaign IOC indicators
     runs-on: ubuntu-latest
