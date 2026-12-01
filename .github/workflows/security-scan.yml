@@ -11,6 +11,44 @@ permissions:
   contents: read
 
 jobs:
+  campaign_iocs:
+    name: Supply-chain campaign IOC indicators
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Search documented malware campaign indicators without executing files
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          # Confirmed campaign filenames, payload labels, package and task markers.
+          if find . -type d \( -name .git -o -name node_modules -o -name .venv \) -prune -o -type f -print0 | xargs -0 grep -aEn \
+            -e 'tailwindcss-style-animate[^[:alnum:]]*\\^?1\\.1\\.6' \
+            -e 'e9b53a7c-2342-4b15-b02d-bd8b8f6a03f9' \
+            -e 'router_runtime\\.js' \
+            -e 'execution\\.js'; then
+            echo '::error::Known supply-chain campaign indicator detected.'
+            failed=1
+          fi
+          # A folder-open task that launches a disguised font or downloader is a high-confidence repository infection pattern.
+          while IFS= read -r -d '' task; do
+            if grep -Eiq '"runOn"[[:space:]]*:[[:space:]]*"folderOpen"' "$task" && grep -Eiq '(\\.woff2|\\.woff|\\.ttf|\\.otf|curl|wget|Invoke-WebRequest|powershell|bun)' "$task"; then
+              echo "::error file=$task::Suspicious VS Code folder-open execution task detected."
+              failed=1
+            fi
+          done < <(find . -type d \( -name .git -o -name node_modules -o -name .venv \) -prune -o -type f -path '*/.vscode/tasks.json' -print0)
+          # SessionStart hooks that download and run payloads are a documented persistence technique.
+          while IFS= read -r -d '' settings; do
+            if grep -Eiq 'SessionStart' "$settings" && grep -Eiq '(curl|wget|Invoke-WebRequest|powershell|bun|node[[:space:]]+.*\\.(js|mjs))' "$settings"; then
+              echo "::error file=$settings::Suspicious SessionStart downloader detected."
+              failed=1
+            fi
+          done < <(find . -type d \( -name .git -o -name node_modules -o -name .venv \) -prune -o -type f -path '*/.claude/settings.json' -print0)
+          exit "$failed"
+
   polinrider:
     name: PolinRider - repository malware indicators
     runs-on: ubuntu-latest
