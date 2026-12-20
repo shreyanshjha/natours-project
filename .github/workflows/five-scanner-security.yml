@@ -85,10 +85,17 @@ jobs:
         timeout-minutes: 12
         shell: bash
         run: |
+          set +e
           docker run --rm --cap-drop ALL --security-opt no-new-privileges \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly" -w /tmp \
             ghcr.io/google/osv-scanner@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e \
-            scan source --recursive /src
+            scan source --recursive /src 2>&1 | tee "$RUNNER_TEMP/osv-scanner.log"
+          result=${PIPESTATUS[0]}
+          if [[ "$result" -eq 128 ]] && grep -Fq 'No package sources found, --help for usage information.' "$RUNNER_TEMP/osv-scanner.log"; then
+            echo 'N/A: OSV-Scanner found no supported package sources; not a vulnerability clearance.'
+            exit 0
+          fi
+          exit "$result"
 
       - name: GuardDog - npm and PyPI package heuristics
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
