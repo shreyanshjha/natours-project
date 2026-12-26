@@ -19,7 +19,7 @@ jobs:
   scan:
     name: Static security audit (five scanners)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Checkout (no persisted credentials)
         id: checkout
@@ -35,11 +35,51 @@ jobs:
         timeout-minutes: 12
         shell: bash
         run: |
+          set +e
+          reportdir="$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXXXX")" || exit 2
+          report="$reportdir/report.json"
+          trap 'rm -rf -- "$reportdir"' EXIT
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$reportdir,target=/out" \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly" -w /tmp \
             ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            git --redact=100 --log-opts=--all --no-banner /src
+            git --redact=100 --log-opts=--all --no-banner --report-format json --report-path /out/report.json /src > "$reportdir/gitleaks.log" 2>&1
+          scanner_status=$?
+          # Some versions do not create a report for a clean scan. Require both
+          # the successful scanner exit and its explicit no-leaks diagnostic.
+          if [ "$scanner_status" -eq 0 ] && [ ! -s "$report" ] && grep -Fq "no leaks found" "$reportdir/gitleaks.log"; then
+            printf '[]\n' > "$report"
+          fi
+          python3 - "$report" <<'PY'
+          import json, re, sys
+          try:
+              with open(sys.argv[1], encoding="utf-8") as f:
+                  data = json.load(f)
+              if data is None:
+                  data = []
+              if not isinstance(data, list):
+                  raise ValueError("unexpected report format")
+          except Exception:
+              print("Gitleaks JSON report unavailable; scanner status retained.")
+              sys.exit(2)
+          print("Gitleaks metadata findings:", len(data))
+          def safe(value, pattern):
+              return value if isinstance(value, str) and re.fullmatch(pattern, value) else "[omitted]"
+          for finding in data:
+              print(json.dumps({
+                  "rule": safe(finding.get("RuleID"), r"[A-Za-z0-9_.-]{1,100}"),
+                  "path": safe(finding.get("File"), r"[A-Za-z0-9_./ -]{1,240}"),
+                  "commit": safe(finding.get("Commit"), r"[0-9a-f]{40}"),
+                  "line": finding.get("StartLine") if isinstance(finding.get("StartLine"), int) else None
+              }))
+          if data:
+              sys.exit(1)
+          PY
+          report_status=$?
+          if [ "$scanner_status" -ne 0 ]; then exit "$scanner_status"; fi
+          exit "$report_status"
 
       - name: Semgrep - static source analysis
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
@@ -63,6 +103,16 @@ jobs:
           for finding in data.get("results", []):
               print(json.dumps({"rule": finding.get("check_id"), "path": finding.get("path"), "line": finding.get("start", {}).get("line")}))
           print("Semgrep scan errors:", len(data.get("errors", [])))
+          # Print metadata only, never error messages, source lines, or matched values.
+          import re
+          for error in data.get("errors", []):
+              kind = error.get("type")
+              path = error.get("path")
+              print(json.dumps({
+                  "error_type": kind if isinstance(kind, str) and re.fullmatch(r"[A-Za-z0-9 _.-]{1,80}", kind) else "[omitted]",
+                  "path": path if isinstance(path, str) and path.startswith("/src/") and re.fullmatch(r"[A-Za-z0-9_./ -]{1,240}", path) else "[omitted]",
+                  "code": error.get("code") if isinstance(error.get("code"), int) else None
+              }))
           if data.get("errors"):
               sys.exit(2)
           PY
@@ -75,10 +125,22 @@ jobs:
         timeout-minutes: 15
         shell: bash
         run: |
-          docker run --rm --cap-drop ALL --security-opt no-new-privileges \
-            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly" -w /tmp \
-            ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
-            fs --scanners vuln,misconfig --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 --timeout 10m --ignorefile /dev/null /src
+          set +e
+          for attempt in 1 2 3; do
+            docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+              --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly" -w /tmp \
+              ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+              fs --scanners vuln,misconfig --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 --timeout 10m --ignorefile /dev/null /src 2>&1 | tee "$RUNNER_TEMP/trivy.log"
+            status=${PIPESTATUS[0]}
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            if [ "$attempt" -lt 3 ] && grep -Eq 'FATAL.*remote Maven repositories returned 429 Too Many Requests' "$RUNNER_TEMP/trivy.log"; then
+              echo "Trivy package registry rate limited; retrying without suppressing findings."
+              sleep "$((attempt * 30))"
+            else
+              exit "$status"
+            fi
+          done
+          exit "$status"
 
       - name: OSV-Scanner - known dependency vulnerabilities
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
@@ -99,7 +161,7 @@ jobs:
 
       - name: GuardDog - npm and PyPI package heuristics
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        timeout-minutes: 30
+        timeout-minutes: 60
         shell: bash
         run: |
           set +e
