@@ -1,4 +1,5 @@
 const fs = require('fs');
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
 const Tour = require('./../../models/tourModel');
@@ -6,6 +7,7 @@ const Review = require('./../../models/reviewModel');
 const User = require('./../../models/userModel');
 
 dotenv.config({ path: './config.env' });
+if (process.env.NODE_ENV === 'production') throw new Error('Demo data import is disabled in production.');
 
 const DB = process.env.DATABASE_LOCAL.replace(
   '<PASSWORD>',
@@ -25,7 +27,10 @@ const reviews = JSON.parse(fs.readFileSync(`${__dirname}/reviews.json`, 'utf-8')
 const importData = async () => {
   try {
     await Tour.create(tours);
-    await User.create(users, { validateBeforeSave: false });
+    await User.create(users.map(user => {
+      const password = crypto.randomBytes(32).toString('hex');
+      return { ...user, password, passwordConfirm: password };
+    }));
     await Review.create(reviews);
     console.log('Data successfully loaded!');
   } catch (err) {

@@ -12788,7 +12788,7 @@ function _login() {
           _context.n = 1;
           return (0, _axios.default)({
             method: 'POST',
-            url: 'http://localhost:3000/api/v1/users/login',
+            url: '/api/v1/users/login',
             data: {
               email: email,
               password: password
@@ -12827,8 +12827,8 @@ function _logout() {
           _context2.p = 0;
           _context2.n = 1;
           return (0, _axios.default)({
-            method: 'GET',
-            url: 'http://localhost:3000/api/v1/users/logout'
+            method: 'POST',
+            url: '/api/v1/users/logout'
           });
         case 1:
           res = _context2.v;
@@ -12856,7 +12856,9 @@ Object.defineProperty(exports, "__esModule", {
 });
 exports.displayMap = displayMap;
 function displayMap(locations) {
-  mapboxgl.accessToken = 'pk.eyJ1Ijoic2hyZXlhbnNoamhhIiwiYSI6ImNtanZmczYyMTJ6bDgzZnNlMHVkbzNycHgifQ.9lVoHjdZc_AEcGnzU1FWeg';
+  var token = document.getElementById('map')?.dataset.mapboxToken;
+  if (!token || !token.startsWith('pk.')) return;
+  mapboxgl.accessToken = token;
   var map = new mapboxgl.Map({
     container: 'map',
     style: 'mapbox://styles/shreyanshjha/cmjvgh02400nh01qq60w36pxl',
@@ -12879,7 +12881,7 @@ function displayMap(locations) {
     // Add popup
     new mapboxgl.Popup({
       offset: 30
-    }).setLngLat(loc.coordinates).setHTML("<p>Day ".concat(loc.day, ": ").concat(loc.description, "</p>")).addTo(map);
+    }).setLngLat(loc.coordinates).setText("Day ".concat(loc.day, ": ").concat(loc.description)).addTo(map);
 
     // Extend map bounds to include current location
     bounds.extend(loc.coordinates);
@@ -12918,7 +12920,7 @@ function _updateSettings() {
       while (1) switch (_context.p = _context.n) {
         case 0:
           _context.p = 0;
-          url = type === 'password' ? 'http://localhost:3000/api/v1/users/updateMyPassword' : 'http://localhost:3000/api/v1/users/updateMe';
+          url = type === 'password' ? '/api/v1/users/updateMyPassword' : '/api/v1/users/updateMe';
           _context.n = 1;
           return (0, _axios.default)({
             method: 'PATCH',
@@ -12965,7 +12967,7 @@ var bookTour = exports.bookTour = /*#__PURE__*/function () {
         case 0:
           _context.p = 0;
           _context.n = 1;
-          return _axios.default.get("http://localhost:3000/api/v1/booking/checkout-session/".concat(tourId));
+          return _axios.default.get("/api/v1/booking/checkout-session/".concat(tourId));
         case 1:
           session = _context.v;
           console.log("res", session);

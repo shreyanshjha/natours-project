@@ -62,6 +62,30 @@ app.use(express.json( {limit: '10kb'} ));
 app.use(express.urlencoded({ extended: true, limit: '10kb' }));
 app.use(cookieParser());
 
+// Block browser-origin cross-site mutations, especially cookie-authenticated requests.
+// APP_ORIGIN must be the externally visible origin when deployed behind a proxy.
+app.use((req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  const expected = process.env.APP_ORIGIN || 'http://localhost:3000';
+  const origin = req.get('origin');
+  const referer = req.get('referer');
+  const bearer = /^Bearer\s+\S+$/i.test(req.get('authorization') || '');
+  if (bearer && !req.cookies.jwt) return next();
+  let supplied;
+  try {
+    supplied = origin || (referer && new URL(referer).origin);
+    if (supplied && new URL(supplied).origin !== new URL(expected).origin) {
+      return next(new AppError('Cross-origin request rejected.', 403));
+    }
+  } catch (err) {
+    return next(new AppError('Invalid request origin.', 403));
+  }
+  if (req.cookies.jwt && !supplied) {
+    return next(new AppError('Request origin required.', 403));
+  }
+  next();
+});
+
 // Data sanitization against NoSQL query injection
 app.use(mongoSanitize());
 
