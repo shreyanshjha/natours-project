@@ -19,7 +19,7 @@ jobs:
   scan:
     name: Static security audit (five scanners)
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 200
     steps:
       - name: Checkout (no persisted credentials)
         id: checkout
@@ -122,20 +122,20 @@ jobs:
 
       - name: Trivy - filesystem vulnerabilities and misconfigurations
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        timeout-minutes: 15
+        timeout-minutes: 60
         shell: bash
         run: |
           set +e
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4; do
             docker run --rm --cap-drop ALL --security-opt no-new-privileges \
               --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly" -w /tmp \
               ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
               fs --scanners vuln,misconfig --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1 --timeout 10m --ignorefile /dev/null /src 2>&1 | tee "$RUNNER_TEMP/trivy.log"
             status=${PIPESTATUS[0]}
             if [ "$status" -eq 0 ]; then exit 0; fi
-            if [ "$attempt" -lt 3 ] && grep -Eq 'FATAL.*remote Maven repositories returned 429 Too Many Requests' "$RUNNER_TEMP/trivy.log"; then
+            if [ "$attempt" -lt 4 ] && grep -Eq 'FATAL.*remote Maven repositories returned 429 Too Many Requests' "$RUNNER_TEMP/trivy.log"; then
               echo "Trivy package registry rate limited; retrying without suppressing findings."
-              sleep "$((attempt * 30))"
+              sleep "$((30 * 2 ** (attempt - 1)))"
             else
               exit "$status"
             fi
@@ -161,7 +161,7 @@ jobs:
 
       - name: GuardDog - npm and PyPI package heuristics
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        timeout-minutes: 60
+        timeout-minutes: 100
         shell: bash
         run: |
           set +e
@@ -177,19 +177,44 @@ jobs:
             seen[$key]=1
             scanned=$((scanned + 1))
             printf 'GuardDog manifest: %q\n' "$relative"
-            docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+            report="$RUNNER_TEMP/guarddog-$scanned.sarif"
+            container="guarddog-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$scanned"
+            timeout --kill-after=30s 80m docker run --rm --name "$container" --cap-drop ALL --security-opt no-new-privileges \
+              -e GUARDDOG_NPM_INCLUDE_DEV_DEPENDENCIES=true \
               --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly" -w /tmp \
               --entrypoint guarddog ghcr.io/datadog/guarddog@sha256:fc8450e62d4587870db733363c81d1350adf8fb253666fb6bc197ad1d7f8d13d \
-              "$ecosystem" verify "/src/$relative" > "$RUNNER_TEMP/guarddog-$scanned.log" 2>&1
+              "$ecosystem" verify --output-format=sarif "/src/$relative" > "$report" 2> "$RUNNER_TEMP/guarddog-$scanned.stderr"
             result=$?
-            if [[ "$result" -ne 0 ]]; then
-              printf 'GuardDog returned exit %s (finding or scanner error).\n' "$result"
+            docker rm -f "$container" >/dev/null 2>&1 || true
+            if [[ "$result" -eq 124 || "$result" -eq 137 ]]; then
+              echo 'GuardDog timed out; dependency coverage incomplete.'
               status=1
-            elif grep -Eiq 'malicious|critical risk|high risk|suspicious' "$RUNNER_TEMP/guarddog-$scanned.log"; then
-              echo 'GuardDog reported suspicious package indicators; review independently.'
+              continue
+            fi
+            python3 - "$report" <<'PY'
+          import json, re, sys
+          try:
+              with open(sys.argv[1], encoding="utf-8") as f:
+                  data = json.load(f)
+              runs = data["runs"]
+              if not isinstance(runs, list) or not runs:
+                  raise ValueError("missing SARIF runs")
+              findings = [item for run in runs for item in run.get("results", [])]
+              errors = [inv for run in runs for inv in run.get("invocations", []) if inv.get("executionSuccessful") is False]
+          except Exception:
+              print("GuardDog report unavailable or invalid; coverage incomplete.")
+              sys.exit(2)
+          print("GuardDog SARIF findings:", len(findings))
+          print("GuardDog unsuccessful invocations:", len(errors))
+          for finding in findings:
+              rule = finding.get("ruleId", "")
+              print(json.dumps({"rule": rule if isinstance(rule, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", rule) else "[omitted]"}))
+          sys.exit(1 if findings or errors else 0)
+          PY
+            report_status=$?
+            if [[ "$result" -ne 0 || "$report_status" -ne 0 ]]; then
+              printf 'GuardDog scan exit %s, report exit %s; review findings or scanner error.\n' "$result" "$report_status"
               status=1
-            else
-              echo 'GuardDog completed.'
             fi
           done < <(find "$GITHUB_WORKSPACE" -type d \( -name .git -o -name node_modules -o -name .venv \) -prune -o -type f \( -name package.json -o -name requirements.txt \) -print0)
           if [[ "$scanned" -eq 0 ]]; then echo 'N/A: no supported npm or PyPI manifest found.'; fi
