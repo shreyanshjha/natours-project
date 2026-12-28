@@ -6,7 +6,12 @@ module.exports = class Email {
     constructor(user, url) {
         this.to = user.email;
         this.firstName = user.name.split(' ')[0];
-        this.url = url;
+        const link = new URL(url);
+        const appOrigin = new URL(process.env.APP_ORIGIN || 'http://localhost:3000');
+        if (!['http:', 'https:'].includes(link.protocol) || link.origin !== appOrigin.origin || link.username || link.password) {
+            throw new Error('Invalid application email link');
+        }
+        this.url = link.href;
         this.from = `Shreyansh Jha <${process.env.EMAIL_FROM}>`;
     }
 
