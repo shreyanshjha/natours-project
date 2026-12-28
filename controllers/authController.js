@@ -18,7 +18,8 @@ function createSendToken(user, statusCode, res) {
 
     const cookieOptions = {
         expires: new Date(Date.now() + process.env.JWT_COOKIE_EXPIRES_IN * 24 * 60 * 60 * 1000),
-        httpOnly: true
+        httpOnly: true,
+        sameSite: 'lax'
     };
 
     if(process.env.NODE_ENV === 'production') {
@@ -45,10 +46,10 @@ exports.signup = catchAsync(async (req, res, next) => {
         email: req.body.email,
         password: req.body.password,
         passwordConfirm: req.body.passwordConfirm,
-        role: req.body.role,
+        role: 'user',
     });
 
-    const url = `${req.protocol}://${req.get('host')}/me`;
+    const url = new URL('/me', process.env.APP_ORIGIN || 'http://localhost:3000').href;
     await new Email(newUser, url).sendWelcome();
 
     createSendToken(newUser, 201, res);
@@ -76,7 +77,9 @@ exports.login = catchAsync(async (req, res, next) => {
 exports.logout = (req, res) => {
     res.cookie('jwt', 'loggedout', {
         expires: new Date(Date.now() + 10 * 1000),
-        httpOnly: true
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production'
     });
     res.status(200).json({ status: 'success' });
 }
@@ -176,7 +179,7 @@ exports.forgotPassword = catchAsync( async(req, res, next) => {
 
     // 3) Send it to user's email
     try {
-        const resetURL = `${req.protocol}://${req.get('host')}/api/v1/users/resetPassword/${resetToken}`;
+        const resetURL = new URL(`/api/v1/users/resetPassword/${resetToken}`, process.env.APP_ORIGIN || 'http://localhost:3000').href;
         await new Email(user, resetURL).sendPasswordReset();
     
         res.status(200).json({

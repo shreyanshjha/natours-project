@@ -1,0 +1,3 @@
+# Security configuration
+
+Set `APP_ORIGIN` to your externally visible application origin (defaults to http://localhost:3000). Set `MAPBOX_PUBLIC_TOKEN` to a restricted public `pk.` token; maps stay inactive without it. Rotate/restrict the previously committed public token; historical commits remain unchanged. Demo user passwords are generated randomly at import, and the importer is blocked in production. Do not use existing demo passwords or import demo data into production. The insecure unsigned booking callback has been disabled; implement a verified Stripe webhook before accepting payments, and checkout now returns HTTP 503 until that is complete. Run builds and integration tests before production deployment.

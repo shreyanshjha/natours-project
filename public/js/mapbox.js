@@ -1,6 +1,8 @@
 export function displayMap(locations) {
 
-    mapboxgl.accessToken = 'pk.eyJ1Ijoic2hyZXlhbnNoamhhIiwiYSI6ImNtanZmczYyMTJ6bDgzZnNlMHVkbzNycHgifQ.9lVoHjdZc_AEcGnzU1FWeg';
+    const token = document.getElementById('map')?.dataset.mapboxToken;
+    if (!token || !token.startsWith('pk.')) return;
+    mapboxgl.accessToken = token;
 
     var map = new mapboxgl.Map({
         container: 'map',
@@ -29,7 +31,7 @@ export function displayMap(locations) {
         new mapboxgl.Popup({
             offset: 30
         }).setLngLat(loc.coordinates)
-            .setHTML(`<p>Day ${loc.day}: ${loc.description}</p>`)
+             .setText(`Day ${loc.day}: ${loc.description}`)
             .addTo(map);
 
         // Extend map bounds to include current location
