@@ -208,7 +208,20 @@ jobs:
           print("GuardDog unsuccessful invocations:", len(errors))
           for finding in findings:
               rule = finding.get("ruleId", "")
-              print(json.dumps({"rule": rule if isinstance(rule, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", rule) else "[omitted]"}))
+              record = {"rule": rule if isinstance(rule, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", rule) else "[omitted]"}
+              # GuardDog SARIF references dependency-manifest line numbers. Do
+              # not print arbitrary finding text or package-controlled paths.
+              for location in finding.get("locations", []):
+                  line = location.get("physicalLocation", {}).get("region", {}).get("startLine")
+                  if type(line) is int and 0 < line <= 1000000:
+                      record["manifest_line"] = line
+                      break
+              message = finding.get("message", {}).get("text", "")
+              if isinstance(message, str):
+                  match = re.match(r"On package: ((?:@[A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]{1,214}) version: ([A-Za-z0-9_.+-]{1,100})(?:\n|$)", message)
+                  if match:
+                      record["package"], record["version"] = match.groups()
+              print(json.dumps(record, ensure_ascii=True))
           sys.exit(1 if findings or errors else 0)
           PY
             report_status=$?
